@@ -4,5 +4,8 @@ nixPkgs = ["php82", "php82Packages.composer", "php82Extensions.pdo_mysql", "php8
 [phases.install]
 cmds = ["composer install --no-dev --optimize-autoloader --no-interaction"]
 
+[phases.build]
+cmds = ["php artisan package:discover --ansi"]
+
 [start]
 cmd = "php artisan config:cache && php artisan route:cache && php artisan view:cache && php artisan serve --host=0.0.0.0 --port=${PORT:-8080}"
