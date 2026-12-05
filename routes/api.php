@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\BusinessCategoryController;
 use App\Http\Controllers\Api\V1\BusinessIdeaController;
 use App\Http\Controllers\Api\V1\BusinessPlanController;
 use App\Http\Controllers\Api\V1\DashboardReportController;
+use App\Http\Controllers\Api\V1\GoogleAuthController;
 use App\Http\Controllers\Api\V1\MunicipalReviewController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\ProfileController;
@@ -37,6 +38,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/login', [AuthController::class, 'login']);
         Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
         Route::post('/reset-password', [AuthController::class, 'resetPassword']);
+        Route::get('/google/redirect', [GoogleAuthController::class, 'redirect']);
+        Route::get('/google/callback', [GoogleAuthController::class, 'callback']);
+        Route::post('/google/exchange', [GoogleAuthController::class, 'exchange']);
     });
 
     Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function () {
