@@ -174,4 +174,49 @@ class GoogleAuthTest extends TestCase
         $response = $this->get("/api/v1/auth/google/callback?state={$state}");
         $response->assertRedirect('https://app.example.com/auth/google/callback?error=account_conflict');
     }
+
+    public function test_existing_admin_preserves_role_name_and_password_on_google_login(): void
+    {
+        $admin = User::factory()->create([
+            'name' => 'Original Admin Name',
+            'email' => 'admin.keep@example.com',
+            'role' => UserRole::Admin,
+            'is_active' => true,
+        ]);
+        $originalPasswordHash = $admin->password;
+
+        $state = $this->seedValidState('admin-preserve-state');
+        $this->mockGoogleUser('google-admin-sub', 'ADMIN.KEEP@example.com', 'Different Google Display Name', true);
+
+        $callback = $this->get("/api/v1/auth/google/callback?state={$state}");
+        $callback->assertRedirect();
+        parse_str((string) parse_url((string) $callback->headers->get('Location'), PHP_URL_QUERY), $query);
+
+        $this->postJson('/api/v1/auth/google/exchange', ['code' => $query['code']])
+            ->assertOk()
+            ->assertJsonPath('user.id', $admin->id)
+            ->assertJsonPath('user.role', UserRole::Admin->value)
+            ->assertJsonPath('user.name', 'Original Admin Name');
+
+        $fresh = $admin->fresh();
+        $this->assertEquals(UserRole::Admin, $fresh->role);
+        $this->assertEquals('Original Admin Name', $fresh->name);
+        $this->assertEquals($originalPasswordHash, $fresh->password);
+        $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_repeat_google_sign_in_does_not_create_duplicate_accounts(): void
+    {
+        $state1 = $this->seedValidState('repeat-state-1');
+        $this->mockGoogleUser('google-repeat-sub', 'repeat.user@example.com', 'Repeat User', true);
+        $this->get("/api/v1/auth/google/callback?state={$state1}")->assertRedirect();
+
+        $state2 = $this->seedValidState('repeat-state-2');
+        $this->mockGoogleUser('google-repeat-sub', 'REPEAT.USER@example.com', 'Repeat User', true);
+        $cb2 = $this->get("/api/v1/auth/google/callback?state={$state2}");
+        $cb2->assertRedirect();
+
+        $this->assertDatabaseCount('users', 1);
+        $this->assertDatabaseCount('entrepreneur_profiles', 1);
+    }
 }

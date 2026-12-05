@@ -9,6 +9,7 @@ use App\Models\EntrepreneurProfile;
 use App\Models\User;
 use App\Services\ActivityLogService;
 use App\Services\SystemSettingService;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -166,39 +167,56 @@ class GoogleAuthController extends Controller
             }
             $user->forceFill($updates)->save();
         } else {
-            // New account via public Google sign-in ALWAYS receives Entrepreneur role only
+            // Automatic Google Entrepreneur Registration:
+            // New account ALWAYS receives Entrepreneur role only, inside a transaction,
+            // with safe recovery if a concurrent request creates the same email simultaneously.
             $name = trim((string) $googleUser->getName());
             if ($name === '') {
                 $name = Str::before($email, '@');
             }
 
-            $user = DB::transaction(function () use ($name, $email, $googleId) {
-                $created = User::create([
-                    'name' => mb_substr($name, 0, 120),
-                    'email' => $email,
-                    'google_id' => $googleId,
-                    'password' => Hash::make(Str::random(40)),
-                    'role' => UserRole::Entrepreneur,
-                    'is_active' => true,
-                    'email_verified_at' => now(),
-                    'last_login_at' => now(),
-                ]);
+            try {
+                $user = DB::transaction(function () use ($name, $email, $googleId) {
+                    $created = User::create([
+                        'name' => mb_substr($name, 0, 120),
+                        'email' => $email,
+                        'google_id' => $googleId,
+                        'password' => Hash::make(Str::random(40)),
+                        'role' => UserRole::Entrepreneur,
+                        'is_active' => true,
+                        'email_verified_at' => now(),
+                        'last_login_at' => now(),
+                    ]);
 
-                EntrepreneurProfile::firstOrCreate(
-                    ['user_id' => $created->id],
-                    ['skills' => [], 'interests' => []],
+                    EntrepreneurProfile::firstOrCreate(
+                        ['user_id' => $created->id],
+                        ['skills' => [], 'interests' => []],
+                    );
+
+                    return $created;
+                });
+
+                $this->activityLog->log(
+                    action: 'auth.google_registered',
+                    description: 'New entrepreneur account automatically registered via Google OAuth.',
+                    actor: $user,
+                    subject: $user,
+                    request: $request,
                 );
-
-                return $created;
-            });
-
-            $this->activityLog->log(
-                action: 'auth.google_registered',
-                description: 'New entrepreneur account registered via Google OAuth.',
-                actor: $user,
-                subject: $user,
-                request: $request,
-            );
+            } catch (QueryException $e) {
+                // Handle duplicate-email race condition gracefully without overwriting existing data
+                $racedUser = User::withTrashed()->whereRaw('LOWER(email) = ?', [$email])->first();
+                if (! $racedUser) {
+                    throw $e;
+                }
+                if ($racedUser->trashed() || ! $racedUser->is_active) {
+                    return $this->redirectToFrontend(['error' => 'account_disabled']);
+                }
+                if ($racedUser->google_id !== null && $racedUser->google_id !== $googleId) {
+                    return $this->redirectToFrontend(['error' => 'account_conflict']);
+                }
+                $user = $racedUser;
+            }
         }
 
         // Issue a short-lived, single-use authorization code (never put Sanctum token in URL)
